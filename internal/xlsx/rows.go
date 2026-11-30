@@ -149,6 +149,10 @@ func expandTRForReplace(f *excelize.File, sheet string, r *template.Renderer, ct
 		return removeRows(f, sheet, b.startRow, b.endRow)
 	}
 
+	if len(items) >= streamReplaceMinItems {
+		return expandTRForStream(f, sheet, r, ctx, rep, b, skipRows, items)
+	}
+
 	templateRows, err := snapshotRowBlock(f, sheet, bodyStart, bodyEnd)
 	if err != nil {
 		return err

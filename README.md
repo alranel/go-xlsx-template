@@ -40,6 +40,16 @@ go-xlsx-template -list-deps -template report.xlsx
 
 JSON includes `scalars`, `tables` (each with `loop_var` and `fields`), and `complete` (false when the scan cannot prove a closed set — e.g. dynamic subscript access).
 
+### List raw tags
+
+Dump every `{{ }}` / `{% %}` inner text (no semantic analysis). Callers match configured variable names against this list:
+
+```bash
+go-xlsx-template -list-tags -template report.xlsx
+```
+
+JSON shape: `{ "tags": ["title", "item.name", "tr for item in items", ...] }`.
+
 ### NDJSON data (optional)
 
 The default `-data-format json` expects a single root JSON object. For large tables, callers can stream rows as NDJSON with `-data-format ndjson`:

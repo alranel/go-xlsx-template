@@ -20,7 +20,13 @@ func main() {
 	strict := flag.Bool("strict", false, "exit with error if any recoverable issue was recorded (output is not written)")
 	validate := flag.Bool("validate", false, "validate template syntax only (-template required; no -data or -output)")
 	listDeps := flag.Bool("list-deps", false, "list referenced scalars/table fields as JSON (-template required)")
+	listTags := flag.Bool("list-tags", false, "list raw {{ }}/{% %} tag inner texts as JSON (-template required)")
 	flag.Parse()
+
+	if *listTags {
+		runListTags(*templatePath, *dataPath, *outputPath, *reportPath)
+		return
+	}
 
 	if *listDeps {
 		runListDeps(*templatePath, *dataPath, *outputPath, *reportPath)
@@ -36,6 +42,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, "usage: go-xlsx-template -template <file.xlsx> -data <file.json> -output <file.xlsx>")
 		fmt.Fprintln(os.Stderr, "       go-xlsx-template -validate -template <file.xlsx>")
 		fmt.Fprintln(os.Stderr, "       go-xlsx-template -list-deps -template <file.xlsx>")
+		fmt.Fprintln(os.Stderr, "       go-xlsx-template -list-tags -template <file.xlsx>")
 		flag.PrintDefaults()
 		os.Exit(2)
 	}
@@ -60,6 +67,42 @@ func main() {
 	writeRenderReport(*reportPath, res.Issues)
 	if summary := render.SummaryFrom(res.Issues); summary != "" {
 		fmt.Fprint(os.Stderr, summary)
+	}
+}
+
+func runListTags(templatePath, dataPath, outputPath, reportPath string) {
+	if templatePath == "" {
+		fmt.Fprintln(os.Stderr, "usage: go-xlsx-template -list-tags -template <file.xlsx>")
+		flag.PrintDefaults()
+		os.Exit(2)
+	}
+	if dataPath != "" || outputPath != "" {
+		fmt.Fprintln(os.Stderr, "list-tags mode: -data and -output are not used")
+		os.Exit(2)
+	}
+
+	res, err := xlsx.ListTagsFile(templatePath)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "list-tags: %v\n", err)
+		os.Exit(1)
+	}
+
+	out := os.Stdout
+	if reportPath != "" {
+		f, err := os.Create(reportPath)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "report: %v\n", err)
+			os.Exit(1)
+		}
+		defer f.Close()
+		out = f
+	}
+
+	enc := json.NewEncoder(out)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(res); err != nil {
+		fmt.Fprintf(os.Stderr, "report: %v\n", err)
+		os.Exit(1)
 	}
 }
 
