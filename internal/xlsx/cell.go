@@ -11,8 +11,16 @@ import (
 	"github.com/xuri/excelize/v2"
 )
 
-func renderSheetCells(f *excelize.File, sheet string, r *template.Renderer, ctx *exec.Context, rep *render.Report) error {
+func renderSheetCells(f *excelize.File, sheet string, r *template.Renderer, ctx *exec.Context, rep *render.Report, skipRows map[int]struct{}) error {
 	return forEachUsedCell(f, sheet, func(cell string) error {
+		if len(skipRows) > 0 {
+			_, row, err := excelize.CellNameToCoordinates(cell)
+			if err == nil {
+				if _, skip := skipRows[row]; skip {
+					return nil
+				}
+			}
+		}
 		return renderCell(f, sheet, cell, r, ctx, rep)
 	})
 }

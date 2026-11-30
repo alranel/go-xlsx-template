@@ -20,7 +20,7 @@ type trBlock struct {
 	ifExpr   string
 }
 
-func expandTRBlocks(f *excelize.File, sheet string, r *template.Renderer, ctx *exec.Context, rep *render.Report) error {
+func expandTRBlocks(f *excelize.File, sheet string, r *template.Renderer, ctx *exec.Context, rep *render.Report, skipRows map[int]struct{}) error {
 	for {
 		blocks, err := findTRBlocks(f, sheet)
 		if err != nil {
@@ -31,7 +31,7 @@ func expandTRBlocks(f *excelize.File, sheet string, r *template.Renderer, ctx *e
 		}
 		// Process outermost block first (lowest start row).
 		b := blocks[0]
-		if err := processTRBlock(f, sheet, r, ctx, rep, b); err != nil {
+		if err := processTRBlock(f, sheet, r, ctx, rep, b, skipRows); err != nil {
 			return err
 		}
 	}
@@ -114,10 +114,10 @@ func findTRBlocksFromRows(sheet string, rows [][]string) ([]trBlock, error) {
 	return blocks, nil
 }
 
-func processTRBlock(f *excelize.File, sheet string, r *template.Renderer, ctx *exec.Context, rep *render.Report, b trBlock) error {
+func processTRBlock(f *excelize.File, sheet string, r *template.Renderer, ctx *exec.Context, rep *render.Report, b trBlock, skipRows map[int]struct{}) error {
 	switch b.kind {
 	case template.TRFor:
-		return expandTRFor(f, sheet, r, ctx, rep, b)
+		return expandTRFor(f, sheet, r, ctx, rep, b, skipRows)
 	case template.TRIf:
 		return expandTRIf(f, sheet, r, ctx, rep, b)
 	default:
@@ -125,18 +125,18 @@ func processTRBlock(f *excelize.File, sheet string, r *template.Renderer, ctx *e
 	}
 }
 
-func expandTRFor(f *excelize.File, sheet string, r *template.Renderer, ctx *exec.Context, rep *render.Report, b trBlock) error {
+func expandTRFor(f *excelize.File, sheet string, r *template.Renderer, ctx *exec.Context, rep *render.Report, b trBlock, skipRows map[int]struct{}) error {
 	below, err := hasContentBelow(f, sheet, b.endRow)
 	if err != nil {
 		return err
 	}
 	if below {
-		return expandTRForIncremental(f, sheet, r, ctx, rep, b)
+		return expandTRForIncremental(f, sheet, r, ctx, rep, b, skipRows)
 	}
-	return expandTRForReplace(f, sheet, r, ctx, rep, b)
+	return expandTRForReplace(f, sheet, r, ctx, rep, b, skipRows)
 }
 
-func expandTRForReplace(f *excelize.File, sheet string, r *template.Renderer, ctx *exec.Context, rep *render.Report, b trBlock) error {
+func expandTRForReplace(f *excelize.File, sheet string, r *template.Renderer, ctx *exec.Context, rep *render.Report, b trBlock, skipRows map[int]struct{}) error {
 	loc := render.Location{Sheet: sheet, Row: b.startRow}
 	items, ok := r.EvalIterableLenient(b.forExpr, loc, ctx, rep)
 	if !ok {
@@ -181,12 +181,13 @@ func expandTRForReplace(f *excelize.File, sheet string, r *template.Renderer, ct
 		if err := applySnapshots(f, sheet, dst, block); err != nil {
 			return err
 		}
+		markSkipRows(skipRows, dst, dst+len(block)-1)
 		dst += len(block)
 	}
 	return nil
 }
 
-func expandTRForIncremental(f *excelize.File, sheet string, r *template.Renderer, ctx *exec.Context, rep *render.Report, b trBlock) error {
+func expandTRForIncremental(f *excelize.File, sheet string, r *template.Renderer, ctx *exec.Context, rep *render.Report, b trBlock, skipRows map[int]struct{}) error {
 	loc := render.Location{Sheet: sheet, Row: b.startRow}
 	items, ok := r.EvalIterableLenient(b.forExpr, loc, ctx, rep)
 	if !ok {
@@ -233,88 +234,30 @@ func expandTRForIncremental(f *excelize.File, sheet string, r *template.Renderer
 	}
 
 	for i, item := range items {
-		if err := applyItem(item, bodyStart+i*height); err != nil {
+		dst := bodyStart + i*height
+		if err := applyItem(item, dst); err != nil {
 			return err
 		}
+		markSkipRows(skipRows, dst, dst+height-1)
 	}
 
-	endMarkerRow, err := findTRMarkerRow(f, sheet, template.TREndFor, b.endRow+(len(items)-1)*height)
-	if err != nil {
-		return err
-	}
+	// After InsertRows(extra) at bodyEnd, endfor sits at b.endRow+(n-1)*height
+	// and the for marker remains at b.startRow. Remove by index — never rescan
+	// the expanded sheet (O(n^2) GetRows / GetCellValue).
+	endMarkerRow := b.endRow + (len(items)-1)*height
 	if err := removeSingleRow(f, sheet, endMarkerRow); err != nil {
 		return err
 	}
-	startMarkerRow, err := findTRMarkerRow(f, sheet, template.TRFor, b.startRow)
-	if err != nil {
-		return err
-	}
-	return removeSingleRow(f, sheet, startMarkerRow)
+	return removeSingleRow(f, sheet, b.startRow)
 }
 
-func findTRMarkerRow(f *excelize.File, sheet string, kind template.TRMarkerKind, hint int) (int, error) {
-	rows, err := f.GetRows(sheet)
-	if err != nil {
-		return 0, err
+func markSkipRows(skipRows map[int]struct{}, start, end int) {
+	if skipRows == nil || end < start {
+		return
 	}
-	maxRow := len(rows)
-	best := 0
-	bestDist := maxRow + 1
-	for row := 1; row <= maxRow; row++ {
-		if !rowIsTRMarkerOnly(f, sheet, row) {
-			continue
-		}
-		text := rowTextFromRows(rows, row)
-		m, ok := template.FindTRMarker(text)
-		if !ok || m.Kind != kind {
-			continue
-		}
-		dist := row - hint
-		if dist < 0 {
-			dist = -dist
-		}
-		if dist < bestDist {
-			bestDist = dist
-			best = row
-		}
+	for row := start; row <= end; row++ {
+		skipRows[row] = struct{}{}
 	}
-	if best == 0 {
-		return 0, fmt.Errorf("sheet %q: {%%tr %%} marker not found near row %d", sheet, hint)
-	}
-	return best, nil
-}
-
-// rowIsTRMarkerOnly reports whether every non-empty cell on the row is a {%tr %} tag only.
-func rowIsTRMarkerOnly(f *excelize.File, sheet string, row int) bool {
-	maxCol, err := maxColumnInSheet(f, sheet)
-	if err != nil {
-		return false
-	}
-	hasMarker := false
-	for col := 1; col <= maxCol; col++ {
-		ref, err := excelize.CoordinatesToCellName(col, row)
-		if err != nil {
-			return false
-		}
-		val, err := f.GetCellValue(sheet, ref)
-		if err != nil {
-			return false
-		}
-		formula, _ := f.GetCellFormula(sheet, ref)
-		text := val
-		if formula != "" {
-			text = formula
-		}
-		text = strings.TrimSpace(text)
-		if text == "" {
-			continue
-		}
-		if !template.FindTRMarkerLine(text) {
-			return false
-		}
-		hasMarker = true
-	}
-	return hasMarker
 }
 
 func hasContentBelow(f *excelize.File, sheet string, afterRow int) (bool, error) {

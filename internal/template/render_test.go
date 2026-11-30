@@ -48,7 +48,10 @@ func TestRenderValueNumericTypes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := count.(float64); !ok {
+	switch count.(type) {
+	case float64, int, int64, int32:
+		// cheap lookup keeps Go ints; tojson path yields float64
+	default:
 		t.Fatalf("count: got %T %v", count, count)
 	}
 	price, err := r.RenderValue("price", ctx)

@@ -59,9 +59,13 @@ func (r *Renderer) EvalCondition(expr string, ctx *exec.Context) (bool, error) {
 	return strings.TrimSpace(out) == "true", nil
 }
 
-// EvalExpression evaluates an expression to a Go value using tojson round-trip.
+// EvalExpression evaluates an expression to a Go value.
+// Simple identifiers and obj.field lookups avoid gonja tojson round-trips.
 func (r *Renderer) EvalExpression(expr string, ctx *exec.Context) (any, error) {
 	expr = strings.TrimSpace(expr)
+	if v, ok := lookupSimple(expr, ctx); ok {
+		return v, nil
+	}
 	tplStr := fmt.Sprintf("{{ (%s) | tojson }}", expr)
 	out, err := r.RenderString(tplStr, ctx)
 	if err != nil {
@@ -75,8 +79,44 @@ func (r *Renderer) EvalExpression(expr string, ctx *exec.Context) (any, error) {
 	return v, nil
 }
 
+// lookupSimple resolves bare idents and single-level attr access from ctx without gonja.
+func lookupSimple(expr string, ctx *exec.Context) (any, bool) {
+	base := SplitFilterBase(expr)
+	if IsSimpleIdent(base) {
+		v, ok := ctx.Get(base)
+		return v, ok
+	}
+	obj, field, ok := ParseAttrAccess(base)
+	if !ok {
+		return nil, false
+	}
+	parent, ok := ctx.Get(obj)
+	if !ok || parent == nil {
+		return nil, false
+	}
+	switch m := parent.(type) {
+	case map[string]any:
+		v, ok := m[field]
+		return v, ok
+	default:
+		return nil, false
+	}
+}
+
 // EvalIterable evaluates an expression that must yield a sequence (not a string).
 func (r *Renderer) EvalIterable(expr string, ctx *exec.Context) ([]any, error) {
+	expr = strings.TrimSpace(expr)
+	if IsSimpleIdent(SplitFilterBase(expr)) {
+		if v, ok := ctx.Get(SplitFilterBase(expr)); ok {
+			if v == nil {
+				return nil, nil
+			}
+			if arr, ok := v.([]any); ok {
+				return arr, nil
+			}
+			return nil, fmt.Errorf("expression %q is not iterable (got %T)", expr, v)
+		}
+	}
 	v, err := r.EvalExpression(expr, ctx)
 	if err != nil {
 		return nil, err

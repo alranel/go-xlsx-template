@@ -11,10 +11,11 @@ func renderSheet(f *excelize.File, sheet string, r *template.Renderer, ctx *exec
 	if err := escapeFormulaPlaceholders(f, sheet); err != nil {
 		return err
 	}
-	if err := expandTRBlocks(f, sheet, r, ctx, rep); err != nil {
+	skipRows := make(map[int]struct{})
+	if err := expandTRBlocks(f, sheet, r, ctx, rep, skipRows); err != nil {
 		return err
 	}
-	if err := renderSheetCells(f, sheet, r, ctx, rep); err != nil {
+	if err := renderSheetCells(f, sheet, r, ctx, rep, skipRows); err != nil {
 		return err
 	}
 	return renderComments(f, sheet, r, ctx, rep)

@@ -30,6 +30,30 @@ go-xlsx-template -validate -template report.xlsx
 
 Writes a JSON result to stdout (`valid`, `issue_count`, `issues`). Exit code `0` when valid, `1` when invalid or the workbook cannot be opened. Use `-report path.json` to write the same JSON to a file instead of stdout.
 
+### List data dependencies
+
+Report which top-level scalars and table fields the template references (for callers that prune unused columns):
+
+```bash
+go-xlsx-template -list-deps -template report.xlsx
+```
+
+JSON includes `scalars`, `tables` (each with `loop_var` and `fields`), and `complete` (false when the scan cannot prove a closed set — e.g. dynamic subscript access).
+
+### NDJSON data (optional)
+
+The default `-data-format json` expects a single root JSON object. For large tables, callers can stream rows as NDJSON with `-data-format ndjson`:
+
+```text
+{"scalars":{"title":"Q1"},"tables":["items"]}
+{"t":"items","name":"Apples","qty":3}
+{"t":"items","name":"Pears","qty":5}
+```
+
+```bash
+go-xlsx-template -template report.xlsx -data data.ndjson -data-format ndjson -output filled.xlsx
+```
+
 ### Fault-tolerant rendering (default)
 
 By default the tool **always writes** `output` when rendering can continue. Recoverable problems (undefined variables, bad expressions, failed `{%tr %}` iterable/condition) leave the original template text in place and are collected as issues.

@@ -125,6 +125,21 @@ func renderSnapshots(f *excelize.File, sheet string, rows []rowSnapshot, r *temp
 				for _, run := range c.rich {
 					combined += run.Text
 				}
+				// excelize may surface escaped formulas as rich text (leading ' stripped).
+				if raw, ok := UnwrapEscapedFormula(combined); ok {
+					c.rich = nil
+					if expr, ok := wholeCellFormulaVariable(raw); ok {
+						v, ok := r.RenderValueLenient(expr, loc, ctx, rep)
+						if ok {
+							c.formula = ""
+							c.value = cellScalarValue(v)
+						}
+					} else {
+						c.formula = renderFormulaTemplateLenient(raw, r, loc, ctx, rep)
+						c.value = nil
+					}
+					continue
+				}
 				if template.HasSyntax(combined) {
 					if expr, ok := template.WholeCellVariable(combined); ok {
 						v, ok := r.RenderValueLenient(expr, loc, ctx, rep)
